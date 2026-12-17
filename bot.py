@@ -67,8 +67,8 @@ async def send_heartbeat(websocket, interval):
 async def handle_events():
     while True:
         try:
-            # 1. 透過官方標準 API 取得真實 Gateway 網址
-            raw_gateway_url = get_gateway_url_from_api()
+            # 1. 直接指定官方 Gateway 網址，跳過會卡死的 requests.get
+            raw_gateway_url = "wss://gateway.fluxer.app"
             
             if not raw_gateway_url:
                 print("[除錯] 無法取得 Gateway 網址，10秒後重試...")
