@@ -23,43 +23,80 @@ def keep_alive():
 
 # 2. 從環境變數讀取 Fluxer 相關設定
 FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
-FLUXER_GATEWAY_URL = os.getenv("FLUXER_GATEWAY_URL", "wss://gateway.fluxer.com")
-FLUXER_API_BASE = "https://api.fluxer.com"
+FLUXER_API_BASE = "https://api.fluxer.com" # 請確認您的 Fluxer API 基礎網址
 
-# 防呆檢查
 if not FLUXER_TOKEN:
-    raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！請去 Render 設定。")
+    raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
+
+async def send_heartbeat(websocket, interval):
+    """ 定期發送心跳保持連線 """
+    try:
+        while True:
+            await asyncio.sleep(interval / 1000.0) # 毫秒轉秒
+            heartbeat_payload = {"op": 1, "d": None}
+            await websocket.send(json.dumps(heartbeat_payload))
+            print("已發送心跳 (Heartbeat)...")
+    except asyncio.CancelledError:
+        pass
 
 async def handle_events():
-    """ 連接 Fluxer Gateway 並監聽事件 """
+    """ 按照 Fluxer 官方規範連接 Gateway """
     while True:
         try:
-            print(f"正在連接 Fluxer Gateway: {FLUXER_GATEWAY_URL}...")
-            async with websockets.connect(FLUXER_GATEWAY_URL) as websocket:
+            print("正在透過 API 取得 Gateway 網址...")
+            # 步驟 1: 透過 GET /v1/gateway/bot 取得真實的 WebSocket URL
+            res = requests.get(f"{FLUXER_API_BASE}/v1/gateway/bot", headers={"Authorization": f"Bot {FLUXER_TOKEN}"})
+            
+            if res.status_code != 200:
+                print(f"取得 Gateway 失敗，HTTP 狀態碼: {res.status_code}，回應: {res.text}")
+                await asyncio.sleep(10)
+                continue
                 
-                identify_payload = {
-                    "op": 2,
-                    "d": {
-                        "token": FLUXER_TOKEN,
-                        "intents": 513
-                    }
-                }
-                await websocket.send(json.dumps(identify_payload))
-                print("已成功連線並發送身分驗證！")
+            gateway_data = res.json()
+            gateway_url = gateway_data.get("url")
+            print(f"成功取得 Gateway 網址: {gateway_url}")
+
+            # 連線到 WebSocket
+            async with websockets.connect(gateway_url) as websocket:
+                print("已成功建立 WebSocket 連線，等待 Hello 訊息...")
+                heartbeat_task = None
 
                 async for message in websocket:
                     event = json.loads(message)
-                    event_type = event.get("t")
-                    data = event.get("d", {})
+                    op = event.get("op")
+                    d = event.get("d", {})
 
-                    if event_type == "MESSAGE_REACTION_ADD":
-                        emoji_obj = data.get("emoji", {})
-                        emoji_name = emoji_obj.get("name")
+                    # 步驟 2: 收到 opcode 10 Hello，啟動心跳
+                    if op == 10:
+                        heartbeat_interval = d.get("heartbeat_interval", 41000)
+                        print(f"收到 Hello，心跳間隔設定為: {heartbeat_interval} 毫秒")
                         
-                        if emoji_name == "➕":
-                            channel_id = data.get("channel_id")
-                            message_id = data.get("message_id")
-                            member = data.get("member", {})
+                        # 啟動背景心跳任務
+                        heartbeat_task = asyncio.create_task(send_heartbeat(websocket, heartbeat_interval))
+
+                        # 步驟 3: 發送 opcode 2 Identify 進行身分驗證
+                        identify_payload = {
+                            "op": 2,
+                            "d": {
+                                "token": FLUXER_TOKEN,
+                                "properties": {
+                                    "os": "Linux",
+                                    "browser": "Fluxer Bot",
+                                    "device": "desktop"
+                                }
+                            }
+                        }
+                        await websocket.send(json.dumps(identify_payload))
+                        print("已發送 Identify 驗證封包，機器人正式上線！")
+
+                    # 處理其他事件 (例如按反應)
+                    event_type = event.get("t")
+                    if event_type == "MESSAGE_REACTION_ADD":
+                        emoji_obj = d.get("emoji", {})
+                        if emoji_obj.get("name") == "➕":
+                            channel_id = d.get("channel_id")
+                            message_id = d.get("message_id")
+                            member = d.get("member", {})
                             user_data = member.get("user", {})
                             
                             display_name = member.get("nick") or user_data.get("username", "Unknown")
@@ -68,12 +105,12 @@ async def handle_events():
                             msg_url = f"{FLUXER_API_BASE}/channels/{channel_id}/messages/{message_id}"
                             headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
                             
-                            res = requests.get(msg_url, headers=headers)
-                            if res.status_code == 200:
-                                original_msg = res.json()
+                            msg_res = requests.get(msg_url, headers=headers)
+                            if msg_res.status_code == 200:
+                                original_msg = msg_res.json()
                                 content = original_msg.get("content", "")
 
-                                webhook_url = data.get("webhook_url")
+                                webhook_url = d.get("webhook_url")
                                 if webhook_url:
                                     webhook_payload = {
                                         "content": content,
