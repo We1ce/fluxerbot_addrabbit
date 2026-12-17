@@ -29,24 +29,27 @@ if not FLUXER_TOKEN:
     raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
 
 def get_gateway_url_from_api():
-    """ 按照官方文檔：透過 GET /v1/gateway/bot 取得真實的 WebSocket URL """
+    """ 透過 GET /v1/gateway/bot 取得真實的 WebSocket URL """
     try:
         url = f"{API_BASE}/gateway/bot"
-        headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
+        # 測試看看是否需要去掉 "Bot " 前綴，或者維持原狀
+        headers = {"Authorization": f"{FLUXER_TOKEN}"} 
         print(f"[除錯] 正在呼叫 API 取得 Gateway 網址: {url}")
         
-        res = requests.get(url, headers=headers, timeout=10)
+        # 將 timeout 縮短為 5 秒，並加入例外捕捉
+        res = requests.get(url, headers=headers, timeout=5)
         print(f"[除錯] API 回應狀態碼: {res.status_code}")
         
         if res.status_code == 200:
             data = res.json()
             print(f"[除錯] API 回應內容: {data}")
-            # 依照您的截圖，回應的 JSON 裡面應該有一個 "url" 欄位
             return data.get("url")
         else:
-            print(f"[除錯] 取得失敗，內容: {res.text}")
+            print(f"[除錯] 取得失敗，狀態碼: {res.status_code}，內容: {res.text}")
+    except requests.exceptions.Timeout:
+        print("[除錯錯誤] 呼叫 API 逾時 (Timeout)！Render 主機無法連線到該 API 伺服器。")
     except Exception as e:
-        print(f"[除錯] 呼叫 gateway/bot 發生例外: {e}")
+        print(f"[除錯錯誤] 呼叫 API 發生例外: {e}")
     
     return None
 
