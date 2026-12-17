@@ -84,6 +84,10 @@ async def handle_events():
                     op = event.get("op")
                     d = event.get("d", {})
 
+                    event_type = event.get("t")
+                    if event_type:
+                        print(f"收到事件類型: {event_type}, 內容: {d}")
+
                     # 1. 收到 opcode 10 Hello，啟動心跳
                     if op == 10:
                         heartbeat_interval = d.get("heartbeat_interval", 41000)
