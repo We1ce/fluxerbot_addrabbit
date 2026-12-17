@@ -121,7 +121,9 @@ async def handle_events():
                                     print(f"成功幫 {display_name} 轉發了訊息！")
 
         except Exception as e:
-            print(f"連線中斷或發生錯誤: {e}，5秒後嘗試重新連線...")
+            import traceback
+            print(f"發生嚴重錯誤: {e}")
+            traceback.print_exc() # 會把詳細的錯誤行數和原因完整印出來
             await asyncio.sleep(5)
 
 def main():
