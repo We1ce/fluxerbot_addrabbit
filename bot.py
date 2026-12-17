@@ -81,10 +81,12 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
-                    # 2. 監聽表情反應事件 (MESSAGE_REACTION_ADD)
+                    # 【全事件除錯模式】把伺服器傳過來的每一個事件類型都印出來
                     event_type = event.get("t")
-                    if event_type == "MESSAGE_REACTION_ADD":
-                        print(f"抓到反應事件: {d}")
+                    event_name = event.get("op") # 有些平台用 op 代碼或 type
+                    
+                    # 無條件印出收到的事件
+                    print(f"[收到伺服器事件] 類型(t): {event_type} | 完整資料: {event}")
                         
                         emoji_obj = d.get("emoji", {})
                         if emoji_obj.get("name") == "➕":
