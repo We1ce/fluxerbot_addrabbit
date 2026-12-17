@@ -1,16 +1,17 @@
 import os
-import random
-from threading import Thread
+import json
+import asyncio
+import websockets
+import requests
 from flask import Flask
-import fluxer
-from fluxer.ext import commands
+from threading import Thread
 
-# 1. 網頁伺服器
+# 1. 保持 Render 不休眠
 app = Flask('')
 
 @app.route('/')
 def home():
-    return "I am alive!"
+    return "Fluxer Bot is alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -20,118 +21,82 @@ def keep_alive():
     t = Thread(target=run_web)
     t.start()
 
-# 2. Bot 設定
-intents = fluxer.Intents.default()
-intents.message_content = True
-intents.reactions = True
-intents.members = True
+# 2. 從環境變數讀取 Fluxer 相關設定
+FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
+FLUXER_GATEWAY_URL = os.getenv("FLUXER_GATEWAY_URL", "wss://gateway.fluxer.com") # 您的 Fluxer Gateway 網址
+FLUXER_API_BASE = "https://api.fluxer.com" # 您的 Fluxer API 網址 (依實際調整)
 
-bot = commands.Bot(command_prefix="!", intents=intents)
+async def handle_events():
+    """ 連接 Fluxer Gateway 並監聽事件 """
+    while True:
+        try:
+            print(正在連接 Fluxer Gateway: {FLUXER_GATEWAY_URL}...)
+            async with websockets.connect(FLUXER_GATEWAY_URL) as websocket:
+                
+                # 發送身分驗證 (通常 Gateway 連線後需要 Identify 封包，這裡依 Fluxer 規範調整)
+                identify_payload = {
+                    "op": 2, # 假設 Identify OP 代碼是 2 
+                    "d": {
+                        "token": FLUXER_TOKEN,
+                        "intents": 513 # 包含訊息與反應的權限
+                    }
+                }
+                await websocket.send(json.dumps(identify_payload))
+                print("已成功連線並發送身分驗證！")
 
-@bot.event
-async def on_ready():
-    print(f'目前登入身份：{bot.user}')
+                # 開始持續接收事件
+                async for message in websocket:
+                    event = json.loads(message)
+                    event_type = event.get("t") # 事件名稱
+                    data = event.get("d", {})   # 事件資料
 
-# === 功能 1：表情符號轉發訊息（支援一般頻道與論壇貼文） ===
-@bot.event
-async def on_raw_reaction_add(payload):
-    if payload.member is None or payload.member.bot or payload.guild_id is None:
-        return
+                    # 3. 偵測是否有使用者點擊表情符號 (MESSAGE_REACTION_ADD)
+                    if event_type == "MESSAGE_REACTION_ADD":
+                        emoji_obj = data.get("emoji", {})
+                        emoji_name = emoji_obj.get("name")
+                        
+                        # 檢查是否為 ➕ 符號
+                        if emoji_name == "➕":
+                            channel_id = data.get("channel_id")
+                            message_id = data.get("message_id")
+                            member = data.get("member", {})
+                            user_data = member.get("user", {})
+                            
+                            # 取得使用者名稱與頭貼
+                            display_name = member.get("nick") or user_data.get("username", "Unknown")
+                            avatar_url = user_data.get("avatar_url", "")
 
-    TARGET_EMOJI = "➕"
-    if payload.emoji.name != TARGET_EMOJI:
-        return
+                            # 4. 透過 HTTP API 抓取原本的那則訊息內容
+                            msg_url = f"{FLUXER_API_BASE}/channels/{channel_id}/messages/{message_id}"
+                            headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
+                            
+                            res = requests.get(msg_url, headers=headers)
+                            if res.status_code == 200:
+                                original_msg = res.json()
+                                content = original_msg.get("content", "")
 
-    # 1. 取得頻道物件
-    channel = bot.get_channel(payload.channel_id)
-    if not channel:
-        return
+                                # 5. 透過 Webhook 模仿使用者發送訊息
+                                # 注意：您需要在該頻道預先建立好 Webhook，並取得 Webhook URL
+                                webhook_url = data.get("webhook_url") # 或者是您存在環境變數中的 Webhook URL
+                                
+                                webhook_payload = {
+                                    "content": content,
+                                    "username": display_name,
+                                    "avatar_url": avatar_url
+                                }
+                                requests.post(webhook_url, json=webhook_payload)
+                                print(f"成功幫 {display_name} 轉發了訊息！")
 
-    try:
-        # 2. 抓取被按反應的原始訊息（支援論壇貼文/討論串）
-        target_message = await channel.fetch_message(payload.message_id)
-    except fluxer.NotFound:
-        return
+        except Exception as e:
+            print(f"連線中斷或發生錯誤: {e}，5秒後嘗試重新連線...")
+            await asyncio.sleep(5)
 
-    # 3. 取得點反應的使用者資訊 (伺服器暱稱與頭貼)
-    member = payload.member
-    display_name = member.nick if member.nick else member.name
-    avatar_url = member.avatar.url if member.avatar else member.default_avatar.url
-
-    # 4. 判斷如果是在論壇貼文或討論串 (Thread)，Webhook 必須建立在「父頻道 (Parent Channel)」上
-    target_channel = channel
-    if isinstance(channel, fluxer.Thread):
-        target_channel = channel.parent  # 論壇頻道本身
-
-    # 5. 在正確的頻道尋找現有的 Webhook，若沒有則自動建立
-    webhooks = await target_channel.webhooks()
-    webhook = fluxer.utils.get(webhooks, name="AvatarEchoWebhook")
+def main():
+    # 啟動保持活線的網頁
+    keep_alive()
     
-    if webhook is None:
-        webhook = await target_channel.create_webhook(name="AvatarEchoWebhook")
-
-    # 6. 發送訊息
-    # 如果是在論壇貼文裡按的，我們利用 thread=channel 讓 webhook 把訊息發在該貼文串內
-    if isinstance(channel, fluxer.Thread):
-        await webhook.send(
-            content=target_message.content,
-            username=display_name,
-            avatar_url=avatar_url,
-            thread=channel
-        )
-    else:
-        # 一般文字頻道
-        await webhook.send(
-            content=target_message.content,
-            username=display_name,
-            avatar_url=avatar_url
-        )
-
-# === 功能 2 & 3：訊息監聽（支援繁體與簡體） ===
-@bot.event
-async def on_message(message):
-    # 忽略機器人自己說的話，避免無限迴圈
-    if message.author.bot:
-        return
-
-    content = message.content.strip()
-
-    # ----------------------------------------------------
-    # 功能 A：隨機抽籤 (支援繁中、簡中)
-    # ----------------------------------------------------
-    if content.startswith("隨機 ") or content.startswith("随机 "):
-        # 取得空格後面的選項內容
-        options_str = content[3:].strip()
-        options = [opt.strip() for opt in options_str.split() if opt.strip()]
-        
-        if len(options) > 0:
-            chosen = random.choice(options)
-            await message.channel.send(f"**{chosen}**")
-        return  # 處理完隨機就直接結束，不往下跑運勢
-
-    # ----------------------------------------------------
-    # 功能 B：運勢查詢 (支援繁中、簡中)
-    # ----------------------------------------------------
-    target_name = None
-    
-    if content.endswith("的運勢"):
-        target_name = content[:-3]
-    elif content.endswith("運勢"):
-        target_name = content[:-2]
-    elif content.endswith("的运势"):
-        target_name = content[:-4]
-    elif content.endswith("运势"):
-        target_name = content[:-3]
-
-    if target_name:
-        fortunes = ["大吉", "中吉", "小吉", "吉", "末吉", "凶", "大凶"]
-        result = random.choice(fortunes)
-        
-        # 回覆格式：@使用者 訊息內容：運勢結果
-        await message.channel.send(f"{message.author.mention} {content}：**{result}**")
-        return
+    # 啟動非同步的 Gateway 監聽迴圈
+    asyncio.run(handle_events())
 
 if __name__ == "__main__":
-    keep_alive()
-    TOKEN = os.getenv("FLUXER_TOKEN")
-    bot.run(TOKEN)
+    main()
