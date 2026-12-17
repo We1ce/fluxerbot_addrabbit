@@ -30,7 +30,7 @@ if not FLUXER_TOKEN:
     raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
 
 async def send_heartbeat(websocket, interval):
-    """ 定期發送心跳保持連線 (對應剛才測出來的 heartbeat_interval) """
+    """ 定期發送心跳保持連線 """
     try:
         while True:
             await asyncio.sleep(interval / 1000.0)
@@ -61,12 +61,10 @@ async def handle_events():
                         interval = d.get("heartbeat_interval", 41250)
                         print(f"收到 Hello，設定心跳間隔: {interval} 毫秒")
                         
-                        # 啟動背景心跳
                         if heartbeat_task:
                             heartbeat_task.cancel()
                         heartbeat_task = asyncio.create_task(send_heartbeat(websocket, interval))
 
-                        # 發送 Identify 身分驗證
                         identify_payload = {
                             "op": 2,
                             "d": {
@@ -81,12 +79,14 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
-                    # 【全事件除錯模式】把伺服器傳過來的每一個事件類型都印出來
+                    # 2. 【全事件除錯模式】把伺服器傳過來的每一個事件類型都印出來
                     event_type = event.get("t")
-                    event_name = event.get("op") # 有些平台用 op 代碼或 type
-                    
-                    # 無條件印出收到的事件
-                    print(f"[收到伺服器事件] 類型(t): {event_type} | 完整資料: {event}")
+                    if event_type:
+                        print(f"[收到伺服器事件] 類型(t): {event_type} | 完整資料: {event}")
+
+                    # 3. 監聽表情反應事件 (保留原本邏輯備用)
+                    if event_type == "MESSAGE_REACTION_ADD":
+                        print(f"抓到反應事件: {d}")
                         
                         emoji_obj = d.get("emoji", {})
                         if emoji_obj.get("name") == "➕":
