@@ -23,12 +23,32 @@ def keep_alive():
 
 # 2. 從環境變數讀取設定
 FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
-# 直接使用官方預設的 API 基礎網址與 Gateway 網址
 API_BASE = "https://api.fluxer.app/v1"
-RAW_GATEWAY_URL = "wss://gateway.fluxer.app"
 
 if not FLUXER_TOKEN:
     raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
+
+def get_gateway_url_from_api():
+    """ 按照官方文檔：透過 GET /v1/gateway/bot 取得真實的 WebSocket URL """
+    try:
+        url = f"{API_BASE}/gateway/bot"
+        headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
+        print(f"[除錯] 正在呼叫 API 取得 Gateway 網址: {url}")
+        
+        res = requests.get(url, headers=headers, timeout=10)
+        print(f"[除錯] API 回應狀態碼: {res.status_code}")
+        
+        if res.status_code == 200:
+            data = res.json()
+            print(f"[除錯] API 回應內容: {data}")
+            # 依照您的截圖，回應的 JSON 裡面應該有一個 "url" 欄位
+            return data.get("url")
+        else:
+            print(f"[除錯] 取得失敗，內容: {res.text}")
+    except Exception as e:
+        print(f"[除錯] 呼叫 gateway/bot 發生例外: {e}")
+    
+    return None
 
 async def send_heartbeat(websocket, interval):
     """ 定期發送心跳保持連線 """
@@ -44,8 +64,21 @@ async def send_heartbeat(websocket, interval):
 async def handle_events():
     while True:
         try:
-            gateway_url = f"{RAW_GATEWAY_URL}?v=1&encoding=json"
-            print(f"[除錯] 直接連線 Gateway 網址: {gateway_url}")
+            # 1. 透過官方標準 API 取得真實 Gateway 網址
+            raw_gateway_url = get_gateway_url_from_api()
+            
+            if not raw_gateway_url:
+                print("[除錯] 無法取得 Gateway 網址，10秒後重試...")
+                await asyncio.sleep(10)
+                continue
+
+            # 2. 加上官方規定的 Query 參數
+            if "?" in raw_gateway_url:
+                gateway_url = f"{raw_gateway_url}&v=1&encoding=json"
+            else:
+                gateway_url = f"{raw_gateway_url}?v=1&encoding=json"
+
+            print(f"[除錯] 準備連線到真實 Gateway 網址: {gateway_url}")
 
             async with websockets.connect(gateway_url) as websocket:
                 print("[除錯] 已成功建立 WebSocket 連線，等待伺服器訊息...")
