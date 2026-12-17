@@ -74,13 +74,13 @@ async def handle_events():
                 await asyncio.sleep(10)
                 continue
 
-async with websockets.connect(gateway_url) as websocket:
+            async with websockets.connect(gateway_url) as websocket:
                 print("已成功建立 WebSocket 連線，等待伺服器訊息...")
                 heartbeat_task = None
 
                 # 【最強除錯模式】把收到的每一則原始訊息都印出來
                 async for message in websocket:
-                    print(f"收到原始 WebSocket 訊息: {message}") # 這行會印出所有伺服器傳來的東西
+                    print(f"收到原始 WebSocket 訊息: {message}")
                     
                     event = json.loads(message)
                     op = event.get("op")
@@ -112,6 +112,7 @@ async with websockets.connect(gateway_url) as websocket:
                     event_type = event.get("t")
                     if event_type == "MESSAGE_REACTION_ADD":
                         print(f"抓到反應事件啦！內容: {d}")
+                        
                         emoji_obj = d.get("emoji", {})
                         if emoji_obj.get("name") == "➕":
                             channel_id = d.get("channel_id")
