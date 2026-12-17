@@ -6,7 +6,7 @@ import requests
 from flask import Flask
 from threading import Thread
 
-# 1. 保持 Render 不休眠
+# 1. 保持 Render 免費版不休眠的假網頁伺服器
 app = Flask('')
 
 @app.route('/')
@@ -32,17 +32,20 @@ def discover_endpoints(instance_url):
     """ 透過端點發現機制取得真實的 API 與 Gateway 網址 """
     try:
         discovery_url = f"{instance_url.rstrip('/')}/.well-known/fluxer"
-        print(f"正在進行端點發現: {discovery_url}")
+        print(f"[除錯] 準備發送 GET 請求到: {discovery_url}")
         res = requests.get(discovery_url, timeout=10)
+        print(f"[除錯] 端點發現回應狀態碼: {res.status_code}")
         
         if res.status_code == 200:
             data = res.json()
+            print(f"[除錯] 取得的 JSON 資料: {data}")
             api_base = data.get("endpoints", {}).get("api_public")
             gateway_url = data.get("endpoints", {}).get("gateway")
             return api_base, gateway_url
     except Exception as e:
-        print(f"端點發現失敗: {e}")
+        print(f"[除錯] 端點發現發生例外錯誤: {e}")
     
+    print("[除錯] 使用備用預設網址...")
     return "https://api.fluxer.app/v1", "wss://gateway.fluxer.app"
 
 async def send_heartbeat(websocket, interval):
@@ -52,13 +55,14 @@ async def send_heartbeat(websocket, interval):
             await asyncio.sleep(interval / 1000.0)
             heartbeat_payload = {"op": 1, "d": None}
             await websocket.send(json.dumps(heartbeat_payload))
-            print("已發送心跳 (Heartbeat)...")
+            print("[除錯] 已發送心跳 (Heartbeat)...")
     except asyncio.CancelledError:
         pass
 
 async def handle_events():
     while True:
         try:
+            print("[除錯] 開始執行 handle_events 迴圈...")
             api_base, raw_gateway_url = discover_endpoints(FLUXER_INSTANCE)
             
             if "?" in raw_gateway_url:
@@ -66,19 +70,18 @@ async def handle_events():
             else:
                 gateway_url = f"{raw_gateway_url}?v=1&encoding=json"
 
-            print(f"API 基礎網址: {api_base}")
-            print(f"最終連線 Gateway 網址: {gateway_url}")
+            print(f"[除錯] API 基礎網址: {api_base}")
+            print(f"[除錯] 最終連線 Gateway 網址: {gateway_url}")
 
             if not raw_gateway_url:
-                print("無法取得 Gateway 網址，10秒後重試...")
+                print("[除錯] 無法取得 Gateway 網址，10秒後重試...")
                 await asyncio.sleep(10)
                 continue
 
+            print(f"[除錯] 準備連接 WebSocket...")
             async with websockets.connect(gateway_url) as websocket:
-                print("已成功建立 WebSocket 連線，等待伺服器訊息...")
-                heartbeat_task = None
+                print("[除錯] 已成功建立 WebSocket 連線，等待伺服器訊息...")
 
-                # 【最強除錯模式】把收到的每一則原始訊息都印出來
                 async for message in websocket:
                     print(f"收到原始 WebSocket 訊息: {message}")
                     
@@ -86,14 +89,12 @@ async def handle_events():
                     op = event.get("op")
                     d = event.get("d", {})
 
-                    # 1. 收到 opcode 10 Hello，啟動心跳
                     if op == 10:
                         heartbeat_interval = d.get("heartbeat_interval", 41000)
                         print(f"收到 Hello，心跳間隔: {heartbeat_interval} 毫秒")
                         
-                        heartbeat_task = asyncio.create_task(send_heartbeat(websocket, heartbeat_interval))
+                        asyncio.create_task(send_heartbeat(websocket, heartbeat_interval))
 
-                        # 2. 發送 opcode 2 Identify 身分驗證
                         identify_payload = {
                             "op": 2,
                             "d": {
@@ -108,47 +109,16 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("已發送 Identify 驗證封包！")
 
-                    # 3. 檢查是不是表情反應事件
-                    event_type = event.get("t")
-                    if event_type == "MESSAGE_REACTION_ADD":
-                        print(f"抓到反應事件啦！內容: {d}")
-                        
-                        emoji_obj = d.get("emoji", {})
-                        if emoji_obj.get("name") == "➕":
-                            channel_id = d.get("channel_id")
-                            message_id = d.get("message_id")
-                            member = d.get("member", {})
-                            user_data = member.get("user", {})
-                            
-                            display_name = member.get("nick") or user_data.get("username", "Unknown")
-                            avatar_url = user_data.get("avatar_url", "")
-
-                            msg_url = f"{api_base}/channels/{channel_id}/messages/{message_id}"
-                            headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
-                            
-                            msg_res = requests.get(msg_url, headers=headers)
-                            if msg_res.status_code == 200:
-                                original_msg = msg_res.json()
-                                content = original_msg.get("content", "")
-
-                                webhook_url = d.get("webhook_url")
-                                if webhook_url:
-                                    webhook_payload = {
-                                        "content": content,
-                                        "username": display_name,
-                                        "avatar_url": avatar_url
-                                    }
-                                    requests.post(webhook_url, json=webhook_payload)
-                                    print(f"成功幫 {display_name} 轉發了訊息！")
-
         except Exception as e:
             import traceback
-            print(f"發生嚴重錯誤: {e}")
+            print(f"[嚴重錯誤] handle_events 捕捉到例外: {e}")
             traceback.print_exc()
             await asyncio.sleep(5)
 
 def main():
+    print("[除錯] 主程式啟動，正在啟動網頁伺服器...")
     keep_alive()
+    print("[除錯] 正在啟動 asyncio 事件迴圈...")
     asyncio.run(handle_events())
 
 if __name__ == "__main__":
