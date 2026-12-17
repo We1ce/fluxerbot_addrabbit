@@ -23,32 +23,13 @@ def keep_alive():
 
 # 2. 從環境變數讀取設定
 FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
-FLUXER_INSTANCE = os.getenv("FLUXER_INSTANCE", "https://api.fluxer.app")
+
+# 直接使用您剛剛提供的真實網址！
+API_BASE = "https://fluxer.com/api"
+RAW_GATEWAY_URL = "wss://gateway.fluxer.com"
 
 if not FLUXER_TOKEN:
     raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
-
-def fetch_gateway_url_safely():
-    """ 使用 Python 內建 urllib 安全抓取端點發現，絕對不會卡死事件迴圈 """
-    try:
-        discovery_url = f"{FLUXER_INSTANCE.rstrip('/')}/.well-known/fluxer"
-        print(f"[除錯] 正在讀取端點發現: {discovery_url}")
-        
-        req = urllib.request.Request(discovery_url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=10) as response:
-            if response.status == 200:
-                data = json.loads(response.read().decode('utf-8'))
-                print(f"[除錯] 成功取得 Discovery JSON: {data}")
-                
-                # 從 endpoints 中抓取 gateway 網址
-                gateway_url = data.get("endpoints", {}).get("gateway")
-                api_base = data.get("endpoints", {}).get("api_public")
-                return gateway_url, api_base
-    except Exception as e:
-        print(f"[除錯錯誤] 抓取 Gateway 網址失敗: {e}")
-    
-    # 預備備用網址
-    return "wss://gateway.fluxer.app", "https://api.fluxer.app/v1"
 
 async def send_heartbeat(websocket, interval):
     """ 定期發送心跳保持連線 """
@@ -64,21 +45,9 @@ async def send_heartbeat(websocket, interval):
 async def handle_events():
     while True:
         try:
-            # 1. 安全地動態取得真實網址
-            raw_gateway_url, api_base = fetch_gateway_url_safely()
-            
-            if not raw_gateway_url:
-                print("[除錯] 找不到 Gateway 網址，10秒後重試...")
-                await asyncio.sleep(10)
-                continue
-
-            # 2. 加上官方規定的 Query 參數
-            if "?" in raw_gateway_url:
-                gateway_url = f"{raw_gateway_url}&v=1&encoding=json"
-            else:
-                gateway_url = f"{raw_gateway_url}?v=1&encoding=json"
-
-            print(f"[除錯] 準備連線到動態取得的 Gateway 網址: {gateway_url}")
+            # 加上官方規定的 Query 參數
+            gateway_url = f"{RAW_GATEWAY_URL}?v=1&encoding=json"
+            print(f"[除錯] 準備直連真實 Gateway 網址: {gateway_url}")
 
             async with websockets.connect(gateway_url) as websocket:
                 print("[除錯] 🟢 已經成功建立 WebSocket 連線！等待伺服器 Hello...")
@@ -90,12 +59,14 @@ async def handle_events():
                     op = event.get("op")
                     d = event.get("d", {})
 
+                    # 1. 收到 opcode 10 Hello，啟動心跳
                     if op == 10:
                         heartbeat_interval = d.get("heartbeat_interval", 41000)
                         print(f"收到 Hello，心跳間隔: {heartbeat_interval} 毫秒")
                         
                         asyncio.create_task(send_heartbeat(websocket, heartbeat_interval))
 
+                        # 2. 發送 Identify 進行驗證
                         identify_payload = {
                             "op": 2,
                             "d": {
@@ -110,6 +81,7 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("已發送 Identify 驗證封包，機器人正式上線！")
 
+                    # 3. 監聽表情反應事件
                     event_type = event.get("t")
                     if event_type == "MESSAGE_REACTION_ADD":
                         print(f"抓到反應事件啦！內容: {d}")
@@ -124,7 +96,7 @@ async def handle_events():
                             display_name = member.get("nick") or user_data.get("username", "Unknown")
                             avatar_url = user_data.get("avatar_url", "")
 
-                            msg_url = f"{api_base.rstrip('/')}/channels/{channel_id}/messages/{message_id}"
+                            msg_url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages/{message_id}"
                             headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
                             
                             req = urllib.request.Request(msg_url, headers=headers)
