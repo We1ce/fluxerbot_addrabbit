@@ -23,7 +23,7 @@ def keep_alive():
 
 # 2. 從環境變數讀取設定
 FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
-# 使用官方預設的 API 基礎網址與 Gateway 網址
+# 直接使用官方預設的 API 基礎網址與 Gateway 網址
 API_BASE = "https://api.fluxer.app/v1"
 RAW_GATEWAY_URL = "wss://gateway.fluxer.app"
 
