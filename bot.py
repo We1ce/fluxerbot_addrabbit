@@ -61,7 +61,6 @@ async def handle_events():
         try:
             api_base, raw_gateway_url = discover_endpoints(FLUXER_INSTANCE)
             
-            # 【關鍵修復】依照官方文檔要求，在 Gateway 網址後面加上連線參數
             if "?" in raw_gateway_url:
                 gateway_url = f"{raw_gateway_url}&v=1&encoding=json"
             else:
@@ -75,18 +74,17 @@ async def handle_events():
                 await asyncio.sleep(10)
                 continue
 
-            async with websockets.connect(gateway_url) as websocket:
-                print("已成功建立 WebSocket 連線，等待 Hello 訊息...")
+async with websockets.connect(gateway_url) as websocket:
+                print("已成功建立 WebSocket 連線，等待伺服器訊息...")
                 heartbeat_task = None
 
+                # 【最強除錯模式】把收到的每一則原始訊息都印出來
                 async for message in websocket:
+                    print(f"收到原始 WebSocket 訊息: {message}") # 這行會印出所有伺服器傳來的東西
+                    
                     event = json.loads(message)
                     op = event.get("op")
                     d = event.get("d", {})
-
-                    event_type = event.get("t")
-                    if event_type:
-                        print(f"收到事件類型: {event_type}, 內容: {d}")
 
                     # 1. 收到 opcode 10 Hello，啟動心跳
                     if op == 10:
@@ -108,11 +106,12 @@ async def handle_events():
                             }
                         }
                         await websocket.send(json.dumps(identify_payload))
-                        print("已發送 Identify 驗證封包，機器人正式上線！")
+                        print("已發送 Identify 驗證封包！")
 
-                    # 3. 監聽表情符號反應事件
+                    # 3. 檢查是不是表情反應事件
                     event_type = event.get("t")
                     if event_type == "MESSAGE_REACTION_ADD":
+                        print(f"抓到反應事件啦！內容: {d}")
                         emoji_obj = d.get("emoji", {})
                         if emoji_obj.get("name") == "➕":
                             channel_id = d.get("channel_id")
