@@ -13,7 +13,7 @@ app = Flask('')
 
 @app.route('/')
 def home():
-    return "Fluxer All-in-One Bot is alive!"
+    return "Fluxer Bot is alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -70,7 +70,7 @@ async def handle_events():
         try:
             print(f"正在連線到 Gateway: {gateway_url}")
             
-            # 【關鍵修復】加上 10 秒連線逾時限制，避免無限卡死
+            # 加入 10 秒連線逾時限制，避免無限卡死
             async with websockets.connect(gateway_url, ping_interval=None, open_timeout=10) as websocket:
                 print("【成功】已與 Fluxer Gateway 建立穩定連線！")
                 heartbeat_task = None
@@ -116,23 +116,9 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
-                    # 2. 統一取得事件類型
                     event_type = event.get("t")
 
-                    # (下方原本的功能 1, 2, 3 保持不變...)
-                    # 為了節省篇幅，請保留您原本代碼中檢查 MESSAGE_REACTION_ADD 與 MESSAGE_CREATE 的邏輯
-                    
-        except Exception as e:
-            # 【關鍵除錯】這次一定會把卡住或失敗的真正紅字原因印出來！
-            print(f"⚠️ 連線中斷或發生例外: {e}")
-            import traceback
-            traceback.print_exc()
-            print("5秒後自動重新連線...")
-            await asyncio.sleep(5)
-
-                    # ==========================================
-                    # 功能 1：表情反應轉發訊息
-                    # ==========================================
+                    # 2. 監聽表情反應事件 (MESSAGE_REACTION_ADD)
                     if event_type == "MESSAGE_REACTION_ADD":
                         emoji_obj = d.get("emoji", {})
                         emoji_name = emoji_obj.get("name", "")
@@ -174,19 +160,16 @@ async def handle_events():
                             except Exception as ex:
                                 print(f"轉發訊息發生錯誤: {ex}")
 
-                    # ==========================================
-                    # 功能 2 & 3：新訊息監聽 (隨機抽籤 & 運勢查詢)
-                    # ==========================================
+                    # 3. 監聽新訊息事件 (MESSAGE_CREATE) - 隨機抽籤與運勢
                     if event_type == "MESSAGE_CREATE":
                         content = d.get("content", "").strip()
                         channel_id = d.get("channel_id")
                         author = d.get("author", {})
                         
-                        # 避免機器人自己回話陷入無限迴圈
                         if author.get("bot", False):
                             continue
 
-                        # 2. 隨機抽籤指令
+                        # 隨機抽籤指令
                         if content.startswith("隨機 ") or content.startswith("随机 "):
                             options_str = content[3:].strip()
                             options = [opt.strip() for opt in options_str.split() if opt.strip()]
@@ -198,7 +181,7 @@ async def handle_events():
                                 print(f"成功完成抽籤，結果: {chosen}")
                             continue
 
-                        # 3. 運勢查詢功能（句子內包含 "運勢" 或 "的運勢"）
+                        # 運勢查詢功能
                         if "運勢" in content or "的運勢" in content or "运势" in content or "的运势" in content:
                             user_id = author.get("id")
                             user_mention = f"<@{user_id}>" if user_id else author.get("username", "某人")
@@ -211,19 +194,20 @@ async def handle_events():
                             print(f"成功完成運勢占卜，結果: {result}")
 
         except Exception as e:
-            print(f"連線中斷或發生例外: {e}，5秒後自動重新連線...")
+            print(f"⚠️ 連線中斷或發生例外: {e}")
+            import traceback
+            traceback.print_exc()
+            print("5秒後自動重新連線...")
             await asyncio.sleep(5)
 
 if __name__ == "__main__":
     print("主程式啟動中...")
     
-    # 1. 讓 Flask 網頁伺服器在背景執行緒中運行
     web_thread = Thread(target=run_web)
     web_thread.daemon = True
     web_thread.start()
     print("【網頁伺服器】已在背景執行緒啟動！")
 
-    # 2. 在主執行緒中啟動機器人的非同步迴圈
     print("【機器人】正在主執行緒啟動非同步迴圈...")
     try:
         asyncio.run(handle_events())
