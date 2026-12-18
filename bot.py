@@ -151,12 +151,15 @@ def start_bot():
 if __name__ == "__main__":
     print("主程式啟動中...")
     
-    # 1. 把 Flask 放到背景執行緒 (Thread)，避免它卡住主執行緒
+    # 1. 讓 Flask 網頁伺服器在背景執行緒（Thread）中獨立運行
     web_thread = Thread(target=run_web)
     web_thread.daemon = True
     web_thread.start()
     print("【網頁伺服器】已在背景執行緒啟動！")
 
-    # 2. 在主執行緒中啟動機器人的非同步迴圈
-    print("【機器人】正在啟動非同步迴圈...")
-    start_bot()
+    # 2. 讓主執行緒專心跑機器人的非同步事件迴圈
+    print("【機器人】正在主執行緒啟動非同步迴圈...")
+    try:
+        asyncio.run(handle_events())
+    except KeyboardInterrupt:
+        print("機器人已手動停止。")
