@@ -157,12 +157,35 @@ async def handle_events():
                             except Exception as ex:
                                 print(f"轉發訊息發生錯誤: {ex}")
 
+                    # 2. 監聽新訊息事件 (MESSAGE_CREATE)
+                    event_type = event.get("t")
+                    if event_type == "MESSAGE_CREATE":
+                        content = d.get("content", "").strip()
+                        channel_id = d.get("channel_id")
+                        author = d.get("author", {})
+                        
+                        # 避免機器人自己回話陷入無限迴圈
+                        if author.get("bot", False):
+                            continue
+
+                        # 檢查訊息是否以 "隨機 " 或 "随机 " 開頭
+                        if content.startswith("隨機 ") or content.startswith("随机 "):
+                            # 抓取後面的選項並用空白切開
+                            options_str = content[3:].strip()
+                            options = [opt.strip() for opt in options_str.split() if opt.strip()]
+                            
+                            if len(options) > 0:
+                                chosen = random.choice(options)
+                                reply_text = f"🎲 抽籤結果出爐：**{chosen}** 🎉"
+                                send_message(channel_id, reply_text, FLUXER_TOKEN)
+                                print(f"成功完成抽籤，結果: {chosen}")
+
         except Exception as e:
             print(f"連線中斷或發生例外: {e}，5秒後自動重新連線...")
             await asyncio.sleep(5)
 
 def main():
-    print("主程式與網頁伺服器啟動...")
+    print("機器人主程式啟動...")
     keep_alive()
     asyncio.run(handle_events())
 
