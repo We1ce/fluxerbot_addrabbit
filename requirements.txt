@@ -1,3 +1,5 @@
-websockets
-requests
+discord.py
 flask
+requests
+websockets
+zstandard
