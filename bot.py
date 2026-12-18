@@ -17,11 +17,7 @@ def home():
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
-
-def keep_alive():
-    t = Thread(target=run_web)
-    t.start()
+    app.run(host='0.0.0.0', port=port, use_reloader=False)
 
 # 2. 從環境變數讀取設定
 FLUXER_TOKEN = os.getenv("FLUXER_TOKEN")
@@ -68,18 +64,16 @@ async def handle_events():
     """ 24小時常駐的事件處理迴圈（支援 zstd 壓縮解碼） """
     gateway_url = f"{RAW_GATEWAY_URL}?v=1&encoding=json&compress=zstd-stream&stream=1"
     
-    # 初始化 zstandard 解壓縮器
     decompressor = zstd.ZstdDecompressor()
 
     while True:
         try:
-            print(f"正在連線到 Gateway (帶完整壓縮參數): {gateway_url}")
+            print(f"正在連線到 Gateway: {gateway_url}")
             async with websockets.connect(gateway_url, ping_interval=None) as websocket:
-                print("【成功】已與 Fluxer Gateway 建立壓縮資料串流連線！")
+                print("【成功】已與 Fluxer Gateway 建立穩定連線！")
                 heartbeat_task = None
 
                 async for raw_message in websocket:
-                    # 如果伺服器傳來的是二進位資料 (zstd 壓縮包)
                     if isinstance(raw_message, bytes):
                         try:
                             decompressed_data = decompressor.decompress(raw_message)
@@ -127,61 +121,15 @@ async def handle_events():
                     if event_type:
                         print(f"[收到 Fluxer 事件] 類型: {event_type}")
 
-                    # 3. 監聽表情反應事件 (MESSAGE_REACTION_ADD)
-                    if event_type == "MESSAGE_REACTION_ADD":
-                        emoji_obj = d.get("emoji", {})
-                        emoji_name = emoji_obj.get("name", "")
-                        
-                        print(f"[收到表情反應] 被點擊的 Emoji 名稱是: '{emoji_name}'")
-                        
-                        if emoji_name in ["➕", "+", "heavy_plus_sign", ":heavy_plus_sign:"]:
-                            channel_id = d.get("channel_id")
-                            message_id = d.get("message_id")
-                            member = d.get("member", {})
-                            user_data = member.get("user", {})
-                            
-                            display_name = member.get("nick") or user_data.get("username", "Unknown")
-                            avatar_url = user_data.get("avatar_url", "")
-
-                            msg_url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages/{message_id}"
-                            headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
-                            
-                            req = urllib.request.Request(msg_url, headers=headers)
-                            try:
-                                with urllib.request.urlopen(req, timeout=5) as msg_res:
-                                    if msg_res.status == 200:
-                                        original_msg = json.loads(msg_res.read().decode('utf-8'))
-                                        content = original_msg.get("content", "")
-
-                                        webhook_url = d.get("webhook_url")
-                                        if webhook_url:
-                                            webhook_payload = {
-                                                "content": content,
-                                                "username": display_name,
-                                                "avatar_url": avatar_url
-                                            }
-                                            req_wh = urllib.request.Request(
-                                                webhook_url, 
-                                                data=json.dumps(webhook_payload).encode('utf-8'),
-                                                headers={'Content-Type': 'application/json'},
-                                                method='POST'
-                                            )
-                                            urllib.request.urlopen(req_wh)
-                                            print(f"成功幫 {display_name} 轉發了訊息！")
-                            except Exception as ex:
-                                print(f"轉發訊息發生錯誤: {ex}")
-
-                    # 4. 監聽新訊息事件 (MESSAGE_CREATE) - 支援抽籤功能
+                    # 3. 監聽新訊息事件 (MESSAGE_CREATE) - 支援抽籤功能
                     if event_type == "MESSAGE_CREATE":
                         content = d.get("content", "").strip()
                         channel_id = d.get("channel_id")
                         author = d.get("author", {})
                         
-                        # 避免機器人自己回話陷入無限迴圈
                         if author.get("bot", False):
                             continue
 
-                        # 檢查訊息是否以 "隨機 " 或 "随机 " 開頭
                         if content.startswith("隨機 ") or content.startswith("随机 "):
                             options_str = content[3:].strip()
                             options = [opt.strip() for opt in options_str.split() if opt.strip()]
@@ -196,10 +144,19 @@ async def handle_events():
             print(f"連線中斷或發生例外: {e}，5秒後自動重新連線...")
             await asyncio.sleep(5)
 
-def main():
-    print("機器人主程式啟動...")
-    keep_alive()
+def start_bot():
+    """ 在獨立執行協程中運行機器人 """
     asyncio.run(handle_events())
 
 if __name__ == "__main__":
-    main()
+    print("主程式啟動中...")
+    
+    # 1. 把 Flask 放到背景執行緒 (Thread)，避免它卡住主執行緒
+    web_thread = Thread(target=run_web)
+    web_thread.daemon = True
+    web_thread.start()
+    print("【網頁伺服器】已在背景執行緒啟動！")
+
+    # 2. 在主執行緒中啟動機器人的非同步迴圈
+    print("【機器人】正在啟動非同步迴圈...")
+    start_bot()
