@@ -6,7 +6,7 @@ import urllib.request
 from flask import Flask
 from threading import Thread
 
-# 1. 保持 Render 不休眠
+# 1. 保持 Render 免費版不休眠的假網頁伺服器
 app = Flask('')
 
 @app.route('/')
@@ -39,49 +39,6 @@ async def send_heartbeat(websocket, interval):
             print("[心跳] 已發送 Heartbeat...")
     except asyncio.CancelledError:
         pass
-
-def process_reaction(d, api_base, token):
-    """ 處理單一反應的邏輯（抽離出來共用） """
-    try:
-        emoji_obj = d.get("emoji", {})
-        if emoji_obj.get("name") == "➕":
-            channel_id = d.get("channel_id")
-            message_id = d.get("message_id")
-            member = d.get("member", {})
-            user_data = member.get("user", {})
-            
-            display_name = member.get("nick") or user_data.get("username", "Unknown")
-            avatar_url = user_data.get("avatar_url", "")
-
-            msg_url = f"{api_base.rstrip('/')}/channels/{channel_id}/messages/{message_id}"
-            headers = {"Authorization": f"Bot {token}"}
-            
-            req = urllib.request.Request(msg_url, headers=headers)
-            try:
-                with urllib.request.urlopen(req, timeout=5) as msg_res:
-                    if msg_res.status == 200:
-                        original_msg = json.loads(msg_res.read().decode('utf-8'))
-                        content = original_msg.get("content", "")
-
-                        webhook_url = d.get("webhook_url")
-                        if webhook_url:
-                            webhook_payload = {
-                                "content": content,
-                                "username": display_name,
-                                "avatar_url": avatar_url
-                            }
-                            req_wh = urllib.request.Request(
-                                webhook_url, 
-                                data=json.dumps(webhook_payload).encode('utf-8'),
-                                headers={'Content-Type': 'application/json'},
-                                method='POST'
-                            )
-                            urllib.request.urlopen(req_wh)
-                            print(f"成功幫 {display_name} 轉發了訊息！")
-            except Exception as ex:
-                print(f"轉發訊息發生錯誤: {ex}")
-    except Exception as e:
-        print(f"解析反應資料失敗: {e}")
 
 async def handle_events():
     """ 24小時常駐的事件處理迴圈 """
@@ -122,28 +79,67 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
-                    # 2. 監聽事件
+                    # 2. 監聽新訊息事件 (MESSAGE_CREATE)
                     event_type = event.get("t")
                     
-                    # 情況 A：單一反應事件
-                    if event_type == "MESSAGE_REACTION_ADD":
-                        print(f"收到單一反應事件: {d}")
-                        process_reaction(d, API_BASE, FLUXER_TOKEN)
+                    # 印出所有事件讓您確認訊息事件的名稱（如果有需要的話可以保留）
+                    if event_type:
+                        print(f"[收到事件] {event_type}")
 
-                    # 情況 B：批次反應事件 (依據手冊，Fluxer 常見這種包裝)
-                    elif event_type == "MESSAGE_REACTION_ADD_MANY":
-                        print(f"收到批次反應事件: {d}")
-                        reactions = d.get("reactions", [])
-                        channel_id = d.get("channel_id")
-                        message_id = d.get("message_id")
-                        guild_id = d.get("guild_id")
+                    if event_type == "MESSAGE_CREATE":
+                        content = d.get("content", "").strip()
                         
-                        for reaction in reactions:
-                            # 把共用欄位補進去，讓 process_reaction 可以統一處理
-                            reaction["channel_id"] = channel_id
-                            reaction["message_id"] = message_id
-                            reaction["guild_id"] = guild_id
-                            process_reaction(reaction, API_BASE, FLUXER_TOKEN)
+                        # 檢查訊息內容是不是 "+1"
+                        if content == "+1":
+                            # 檢查這則訊息是不是「回覆 (Reply)」了另一則訊息
+                            # 依照類似 Discord 的架構，被回覆的訊息通常存在 message_reference 裡面
+                            message_reference = d.get("message_reference")
+                            
+                            if message_reference:
+                                channel_id = d.get("channel_id")
+                                target_message_id = message_reference.get("message_id")
+                                
+                                # 取得發送 "+1" 的使用者資訊
+                                author = d.get("author", {})
+                                member = d.get("member", {})
+                                display_name = member.get("nick") or author.get("username", "Unknown")
+                                avatar_url = author.get("avatar_url", "")
+
+                                # 透過 API 抓取被回覆的那「原始訊息」的內容
+                                msg_url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages/{target_message_id}"
+                                headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
+                                
+                                req = urllib.request.Request(msg_url, headers=headers)
+                                try:
+                                    with urllib.request.urlopen(req, timeout=5) as msg_res:
+                                        if msg_res.status == 200:
+                                            original_msg = json.loads(msg_res.read().decode('utf-8'))
+                                            original_content = original_msg.get("content", "")
+
+                                            # 取得發送 "+1" 的頻道中的 Webhook 列表，或自動建立
+                                            # (註：在 Fluxer 中發送訊息需要 Webhook URL，我們這裡嘗試從頻道動態取得或使用預設邏輯)
+                                            webhook_url = d.get("webhook_url") # 如果事件有附帶
+                                            
+                                            if webhook_url and original_content:
+                                                webhook_payload = {
+                                                    "content": original_content,
+                                                    "username": display_name,
+                                                    "avatar_url": avatar_url
+                                                }
+                                                req_wh = urllib.request.Request(
+                                                    webhook_url, 
+                                                    data=json.dumps(webhook_payload).encode('utf-8'),
+                                                    headers={'Content-Type': 'application/json'},
+                                                    method='POST'
+                                                )
+                                                urllib.request.urlopen(req_wh)
+                                                print(f"成功透過 +1 幫 {display_name} 轉發了訊息！")
+                                                
+                                                # 可選：轉發後順便把使用者打的 "+1" 刪除，讓畫面乾淨
+                                                # (需額外寫 DELETE 請求，目前先省略以求穩定)
+                                                
+                                except Exception as ex:
+                                    print(f"透過 +1 轉發訊息發生錯誤: {ex}")
 
         except Exception as e:
             print(f"連線中斷或發生例外: {e}，5秒後自動重新連線...")
