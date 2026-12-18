@@ -1,4 +1,3 @@
-fluxer.py
 flask
 requests
 websockets
