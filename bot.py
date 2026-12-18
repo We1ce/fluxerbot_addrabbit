@@ -1,5 +1,6 @@
 import os
 import json
+import random
 import asyncio
 import websockets
 import urllib.request
@@ -12,7 +13,7 @@ app = Flask('')
 
 @app.route('/')
 def home():
-    return "Fluxer Zstd Bot is alive!"
+    return "Fluxer Bot is alive!"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -30,6 +31,28 @@ RAW_GATEWAY_URL = "wss://gateway.fluxer.com"
 if not FLUXER_TOKEN:
     raise ValueError("錯誤：找不到 FLUXER_TOKEN 環境變數！")
 
+def send_message(channel_id, text, token):
+    """ 透過 API 主動發送訊息回覆頻道（給隨機抽籤使用） """
+    url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages"
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json"
+    }
+    payload = {"content": text}
+    
+    try:
+        req = urllib.request.Request(
+            url, 
+            data=json.dumps(payload).encode('utf-8'),
+            headers=headers,
+            method='POST'
+        )
+        with urllib.request.urlopen(req) as res:
+            return res.status == 200
+    except Exception as e:
+        print(f"發送訊息失敗: {e}")
+        return False
+
 async def send_heartbeat(websocket, interval):
     """ 定期發送心跳保持連線 """
     try:
@@ -43,18 +66,14 @@ async def send_heartbeat(websocket, interval):
 
 async def handle_events():
     """ 24小時常駐的事件處理迴圈（支援 zstd 壓縮解碼） """
-    # 嚴格按照官方截圖中的完整 Query 參數
     gateway_url = f"{RAW_GATEWAY_URL}?v=1&encoding=json&compress=zstd-stream&stream=1"
     
     # 初始化 zstandard 解壓縮器
     decompressor = zstd.ZstdDecompressor()
-    # 建立一個用來接收串流壓縮的解壓物件 (Decompressor stream reader)
-    stream_decompressor = decompressor.decompression_stream()
 
     while True:
         try:
             print(f"正在連線到 Gateway (帶完整壓縮參數): {gateway_url}")
-            # 注意：這裡我們加上 ping_interval=None 避免預設 ping 衝突
             async with websockets.connect(gateway_url, ping_interval=None) as websocket:
                 print("【成功】已與 Fluxer Gateway 建立壓縮資料串流連線！")
                 heartbeat_task = None
@@ -62,13 +81,10 @@ async def handle_events():
                 async for raw_message in websocket:
                     # 如果伺服器傳來的是二進位資料 (zstd 壓縮包)
                     if isinstance(raw_message, bytes):
-                        # 進行 zstd 解壓縮
-                        # 注意：若使用串流模式，可能需要用 decompressor.decompress(raw_message)
                         try:
                             decompressed_data = decompressor.decompress(raw_message)
                             message = decompressed_data.decode('utf-8')
-                        except Exception as zstd_err:
-                            # 如果解壓失敗，嘗試直接 decode
+                        except Exception:
                             message = raw_message.decode('utf-8', errors='ignore')
                     else:
                         message = raw_message
@@ -106,20 +122,18 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
-                    # 2. 監聽所有事件
+                    # 2. 統一取得事件類型
                     event_type = event.get("t")
                     if event_type:
-                        print(f"[收到 Fluxer 事件] 類型: {event_type} | 內容: {d}")
+                        print(f"[收到 Fluxer 事件] 類型: {event_type}")
 
                     # 3. 監聽表情反應事件 (MESSAGE_REACTION_ADD)
                     if event_type == "MESSAGE_REACTION_ADD":
                         emoji_obj = d.get("emoji", {})
                         emoji_name = emoji_obj.get("name", "")
                         
-                        # 【除錯輸出】把被點擊的表情名字印出來！
                         print(f"[收到表情反應] 被點擊的 Emoji 名稱是: '{emoji_name}'")
                         
-                        # 支援多種可能的加號寫法
                         if emoji_name in ["➕", "+", "heavy_plus_sign", ":heavy_plus_sign:"]:
                             channel_id = d.get("channel_id")
                             message_id = d.get("message_id")
@@ -157,8 +171,7 @@ async def handle_events():
                             except Exception as ex:
                                 print(f"轉發訊息發生錯誤: {ex}")
 
-                    # 2. 監聽新訊息事件 (MESSAGE_CREATE)
-                    event_type = event.get("t")
+                    # 4. 監聽新訊息事件 (MESSAGE_CREATE) - 支援抽籤功能
                     if event_type == "MESSAGE_CREATE":
                         content = d.get("content", "").strip()
                         channel_id = d.get("channel_id")
@@ -170,7 +183,6 @@ async def handle_events():
 
                         # 檢查訊息是否以 "隨機 " 或 "随机 " 開頭
                         if content.startswith("隨機 ") or content.startswith("随机 "):
-                            # 抓取後面的選項並用空白切開
                             options_str = content[3:].strip()
                             options = [opt.strip() for opt in options_str.split() if opt.strip()]
                             
