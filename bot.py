@@ -114,7 +114,13 @@ async def handle_events():
                     # 3. 監聽表情反應事件 (MESSAGE_REACTION_ADD)
                     if event_type == "MESSAGE_REACTION_ADD":
                         emoji_obj = d.get("emoji", {})
-                        if emoji_obj.get("name") == "➕":
+                        emoji_name = emoji_obj.get("name", "")
+                        
+                        # 【除錯輸出】把被點擊的表情名字印出來！
+                        print(f"[收到表情反應] 被點擊的 Emoji 名稱是: '{emoji_name}'")
+                        
+                        # 支援多種可能的加號寫法
+                        if emoji_name in ["➕", "+", "heavy_plus_sign", ":heavy_plus_sign:"]:
                             channel_id = d.get("channel_id")
                             message_id = d.get("message_id")
                             member = d.get("member", {})
