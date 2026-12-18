@@ -81,23 +81,18 @@ async def handle_events():
 
                     # 2. 監聽新訊息事件 (MESSAGE_CREATE)
                     event_type = event.get("t")
-                    
-                    # 印出所有事件讓您確認訊息事件的名稱（如果有需要的話可以保留）
-                    if event_type:
-                        print(f"[收到事件] {event_type}")
 
                     if event_type == "MESSAGE_CREATE":
                         content = d.get("content", "").strip()
                         
                         # 檢查訊息內容是不是 "+1"
                         if content == "+1":
-                            # 檢查這則訊息是不是「回覆 (Reply)」了另一則訊息
-                            # 依照類似 Discord 的架構，被回覆的訊息通常存在 message_reference 裡面
                             message_reference = d.get("message_reference")
                             
                             if message_reference:
                                 channel_id = d.get("channel_id")
-                                target_message_id = message_reference.get("message_id")
+                                plus_one_msg_id = d.get("id") # 取得這個 "+1" 訊息本身的 ID
+                                target_message_id = message_reference.get("message_id") # 被回覆的原始訊息 ID
                                 
                                 # 取得發送 "+1" 的使用者資訊
                                 author = d.get("author", {})
@@ -105,7 +100,7 @@ async def handle_events():
                                 display_name = member.get("nick") or author.get("username", "Unknown")
                                 avatar_url = author.get("avatar_url", "")
 
-                                # 透過 API 抓取被回覆的那「原始訊息」的內容
+                                # 步驟 A：透過 API 抓取被回覆的那「原始訊息」的內容
                                 msg_url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages/{target_message_id}"
                                 headers = {"Authorization": f"Bot {FLUXER_TOKEN}"}
                                 
@@ -116,11 +111,10 @@ async def handle_events():
                                             original_msg = json.loads(msg_res.read().decode('utf-8'))
                                             original_content = original_msg.get("content", "")
 
-                                            # 取得發送 "+1" 的頻道中的 Webhook 列表，或自動建立
-                                            # (註：在 Fluxer 中發送訊息需要 Webhook URL，我們這裡嘗試從頻道動態取得或使用預設邏輯)
-                                            webhook_url = d.get("webhook_url") # 如果事件有附帶
+                                            webhook_url = d.get("webhook_url")
                                             
                                             if webhook_url and original_content:
+                                                # 步驟 B：透過 Webhook 以使用者的名義發送複製的訊息
                                                 webhook_payload = {
                                                     "content": original_content,
                                                     "username": display_name,
@@ -133,16 +127,21 @@ async def handle_events():
                                                     method='POST'
                                                 )
                                                 urllib.request.urlopen(req_wh)
-                                                print(f"成功透過 +1 幫 {display_name} 轉發了訊息！")
-                                                
-                                                # 可選：轉發後順便把使用者打的 "+1" 刪除，讓畫面乾淨
-                                                # (需額外寫 DELETE 請求，目前先省略以求穩定)
+                                                print(f"成功幫 {display_name} 轉發了訊息！")
+
+                                                # 步驟 C：自動刪除使用者剛剛發送的那個 "+1" 訊息
+                                                delete_url = f"{API_BASE.rstrip('/')}/channels/{channel_id}/messages/{plus_one_msg_id}"
+                                                req_del = urllib.request.Request(delete_url, headers=headers, method='DELETE')
+                                                urllib.request.urlopen(req_del)
+                                                print(f"已自動刪除使用者發送的 +1 訊息 (ID: {plus_one_msg_id})")
                                                 
                                 except Exception as ex:
-                                    print(f"透過 +1 轉發訊息發生錯誤: {ex}")
+                                    print(f"轉發或刪除訊息發生錯誤: {ex}")
 
         except Exception as e:
-            print(f"連線中斷或發生例外: {e}，5秒後自動重新連線...")
+            import traceback
+            print(f"連線中斷或發生例外: {e}")
+            traceback.print_exc()
             await asyncio.sleep(5)
 
 def main():
