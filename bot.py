@@ -61,7 +61,7 @@ async def send_heartbeat(websocket, interval):
         pass
 
 async def handle_events():
-    """ 24小時常駐的事件處理迴圈（支援 zstd 壓縮解碼） """
+    """ 24小時常駐的事件處理迴圈（加強連線防護版） """
     gateway_url = f"{RAW_GATEWAY_URL}?v=1&encoding=json&compress=zstd-stream&stream=1"
     
     decompressor = zstd.ZstdDecompressor()
@@ -69,7 +69,9 @@ async def handle_events():
     while True:
         try:
             print(f"正在連線到 Gateway: {gateway_url}")
-            async with websockets.connect(gateway_url, ping_interval=None) as websocket:
+            
+            # 【關鍵修復】加上 10 秒連線逾時限制，避免無限卡死
+            async with websockets.connect(gateway_url, ping_interval=None, open_timeout=10) as websocket:
                 print("【成功】已與 Fluxer Gateway 建立穩定連線！")
                 heartbeat_task = None
 
@@ -114,7 +116,19 @@ async def handle_events():
                         await websocket.send(json.dumps(identify_payload))
                         print("【上線】已成功發送 Identify 驗證封包，機器人正式上線！")
 
+                    # 2. 統一取得事件類型
                     event_type = event.get("t")
+
+                    # (下方原本的功能 1, 2, 3 保持不變...)
+                    # 為了節省篇幅，請保留您原本代碼中檢查 MESSAGE_REACTION_ADD 與 MESSAGE_CREATE 的邏輯
+                    
+        except Exception as e:
+            # 【關鍵除錯】這次一定會把卡住或失敗的真正紅字原因印出來！
+            print(f"⚠️ 連線中斷或發生例外: {e}")
+            import traceback
+            traceback.print_exc()
+            print("5秒後自動重新連線...")
+            await asyncio.sleep(5)
 
                     # ==========================================
                     # 功能 1：表情反應轉發訊息
